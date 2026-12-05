@@ -68,7 +68,7 @@ F="cfa4-ffmpeg-9.1-ubuntu${UBU}-x86_64.tar.xz"
 B="https://github.com/ubuntuokos/CFA--ffmpeg/releases/download/${TAG}"
 curl -fLO "$B/$F" -O "$B/$F.sha256"
 sha256sum -c "$F.sha256"
-sudo mkdir -p /opt/cfa4 && sudo tar -xJf "$F" -C /opt/cfa4   # a kicsomagolás helyét lásd BUILDINFO
+sudo mkdir -p /opt/cfa4 && sudo tar -xJf "$F" -C /opt/cfa4   # az archívum az ffmpeg-9.1/ mappát tartalmazza
 ```
 
 Az ellenőrzés hibája (`FAILED`) esetén az archívumot ne csomagold ki és ne használd.
