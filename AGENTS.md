@@ -15,7 +15,7 @@ Jelölés: **[CI]** = gép ellenőrzi, a PR nem olvasztható be nélküle; **[k�
   - Ez NEM jelenti, hogy ami csak a részletekben szerepel, az ajánlás: az is szabály.
   - Ez NEM jelenti, hogy a részlet felülírhatja a magot: ütközésnél a mag nyer, ahol a mag hallgat, ott a részlet a szabály.
 - **R0.6** Új „meglepetés” után a tulajdonos döntése egy új R-sorként és egy „Ez NEM jelenti” sorként kerül ide, nem új bekezdésként. [kézi]
-- **R0.7** (tulajdonosi döntés, 2026-12-08) Egy repó `AGENTS.md`-jének végén álló „Repó-specifikus kiegészítés” szakasz a tulajdonos által jóváhagyott eltéréseket rögzíti; ahol eltér a magtól, abban a repóban az nyer. [CI: `agents-core`, a szakasz nem számít bele a mag hash-ébe]
+- **R0.7** (tulajdonosi döntés, 2026-12-08) Egy repó `AGENTS.md`-jének végén álló „Repó-specifikus kiegészítés” szakasz a tulajdonos által jóváhagyott eltéréseket rögzíti; ahol eltér a magtól, abban a repóban az nyer. [kézi; CI: az `agents-core` csak a mag hash-ét ellenőrzi, a szakaszt és a jóváhagyását nem]
   - Ez NEM jelenti, hogy a szakasz tulajdonosi jóváhagyás nélkül bővíthető.
 
 ## 1. Munkamenet, ág, PR (részletek: [`docs/coordination.md`](https://github.com/ubuntuokos/CFA4-editor/blob/main/docs/coordination.md))
@@ -109,4 +109,5 @@ Ez minden fejlesztési szabály előtt áll: összeomlás javítása előbb jön
 ## Repó-specifikus kiegészítés (R0.7; tulajdonosi döntés, 2026-12-08, CFA4-DEV-RULES-SYNC-001 FINAL 1.1)
 
 - **R6.1, R6.2:** ebben a repóban nincs Rust- vagy Python-projekt (`Cargo.toml`, `pyproject.toml`), ezért kapuként csak az `agents-core` ellenőrzés fut (`bash scripts/rules/check-agents-core.sh`). Az R6.1 parancsai akkor lépnek életbe, amikor ilyen projekt kerül a repóba; a `scripts/ci/agents_core.py` szabály-ellenőrző szkript ezt nem indítja el. [CI: `agents-core`]
+- **R1.8, R1.9, R1.16:** a `cfa4-branch-ownership` ellenőrzés csak a CFA4-editorban és a CFA4-AI_modulesban fut; itt ezek a szabályok kézik. [kézi]
 - **R5.12** paritástesztje (`human_only`) csak a CFA4-editorban fut; itt a szabály kézi. [kézi]
