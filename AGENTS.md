@@ -108,5 +108,5 @@ Ez minden fejlesztési szabály előtt áll: összeomlás javítása előbb jön
 
 ## Repó-specifikus kiegészítés (R0.7; tulajdonosi döntés, 2026-12-08, CFA4-DEV-RULES-SYNC-001 FINAL 1.1)
 
-- **R6.1, R6.2:** ebben a repóban nincs Rust- vagy Python-projekt, ezért kapuként csak az `agents-core` ellenőrzés fut (`bash scripts/rules/check-agents-core.sh`). Az R6.1 parancsai akkor lépnek életbe, amikor ilyen kód kerül a repóba. [CI: `agents-core`]
+- **R6.1, R6.2:** ebben a repóban nincs Rust- vagy Python-projekt (`Cargo.toml`, `pyproject.toml`), ezért kapuként csak az `agents-core` ellenőrzés fut (`bash scripts/rules/check-agents-core.sh`). Az R6.1 parancsai akkor lépnek életbe, amikor ilyen projekt kerül a repóba; a `scripts/ci/agents_core.py` szabály-ellenőrző szkript ezt nem indítja el. [CI: `agents-core`]
 - **R5.12** paritástesztje (`human_only`) csak a CFA4-editorban fut; itt a szabály kézi. [kézi]
