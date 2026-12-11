@@ -110,4 +110,5 @@ Ez minden fejlesztési szabály előtt áll: összeomlás javítása előbb jön
 
 - **R6.1, R6.2:** ebben a repóban nincs Rust- vagy Python-projekt (`Cargo.toml`, `pyproject.toml`), ezért kapuként csak az `agents-core` ellenőrzés fut (`bash scripts/rules/check-agents-core.sh`). Az R6.1 parancsai akkor lépnek életbe, amikor ilyen projekt kerül a repóba; a `scripts/ci/agents_core.py` szabály-ellenőrző szkript ezt nem indítja el. [CI: `agents-core`]
 - **R1.8, R1.9, R1.16:** a `cfa4-branch-ownership` ellenőrzés csak a CFA4-editorban és a CFA4-AI_modulesban fut; itt ezek a szabályok kézik. [kézi]
+- **R2.2, R2.3, R3.3, R3.5, R4.2, R5.9:** az ezekhez írt CI-ellenőrzések (clippy, `unsafe_code`, `cargo deny`, `test_independence.py`, `cargo xtask assets`/`layers`) csak Rust/Python-projektben futnak, ilyen itt nincs; a szabályok kézik. [kézi]
 - **R5.12** paritástesztje (`human_only`) csak a CFA4-editorban fut; itt a szabály kézi. [kézi]
