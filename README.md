@@ -33,8 +33,12 @@ Actions → „Release FFmpeg” → Run workflow (a CFA4-editor kiadásából m
 ## Használat más projektekből
 
 Ez a tároló a CFA4 FFmpeg **tartós, nyilvános otthona**: a kiadások (Releases) archívumait bármelyik projekt
-(CFA4-editor, a BacklotHub és a többi, jelenleg 243 projekt) innen tölti le; a build nem fut újra minden
+(CFA4-editor, CFA4-AI_modules, a BacklotHub és a többi, jelenleg 243 projekt) innen tölti le; a build nem fut újra minden
 munkamenetben. A tároló és a kiadások nyilvánosak, a letöltéshez nem kell token.
+
+A CFA4-editor és a CFA4-AI_modules ugyanazt a `scripts/dev/fetch-ffmpeg.sh`-t és ugyanazt a
+`packaging/ffmpeg-version.env`-et használja (`CFA4_FFMPEG_PREBUILT_REPO=ubuntuokos/CFA--ffmpeg`); a régi
+tároló kiadásaiból egyik sem tölt (R5.11).
 
 ### Mit hol találsz
 
