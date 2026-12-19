@@ -79,7 +79,7 @@ check_archive() {
   prefix="/opt/cfa4/ffmpeg-${version}"
   # One archive check per host at a time: the lock is held until exit, so the EXIT trap (which
   # removes only the prefix this run installed) finishes before another run can check the prefix.
-  exec {lock_fd}>"${TMPDIR:-/tmp}/cfa4-validate-release.lock"
+  exec {lock_fd}>/tmp/cfa4-validate-release.lock  # fixed path: TMPDIR may differ per run
   flock -n "$lock_fd" || die "another validate-release.sh archive run is active on this host"
   [[ ! -e "$prefix" ]] || die "$prefix already exists on this host"
 

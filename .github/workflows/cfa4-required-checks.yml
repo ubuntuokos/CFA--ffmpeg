@@ -170,7 +170,7 @@ jobs:
 
           RELEASE_JOBS = ("Release documents", "Release archive")
           WAIT_SECONDS = 30 * 60
-          MAX_PAGES = 50
+          MAX_PAGES = 10  # the head_sha filter returns at most 1000 runs (GitHub REST API)
 
           def gh(path: str, jq: str) -> list:
               out = subprocess.run(["gh", "api", path, "--jq", jq], check=True, capture_output=True, text=True)
@@ -190,7 +190,9 @@ jobs:
                   if len(batch) < 100:
                       break
               else:
-                  print(f"More than {MAX_PAGES * 100} runs on this head commit; only the newest were read.")
+                  print(f"::warning::More than {MAX_PAGES * 100} runs on this head commit; GitHub lists only "
+                        "1000, so an older full validation may be missing. Remove and re-add the "
+                        "'cfa4-full-validation' label to validate this head again.")
               runs.sort(key=lambda r: (r["run_started_at"] or "", r["id"]), reverse=True)
               for run in runs:
                   if str(run["id"]) == os.environ["RUN_ID"] or run["path"] != os.environ["WORKFLOW_PATH"]:
