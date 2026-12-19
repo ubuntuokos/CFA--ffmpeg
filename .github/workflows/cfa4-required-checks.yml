@@ -20,8 +20,9 @@ on:
 permissions:
   contents: read
 
+# A full-validation label run has its own group, so no other PR event (another label) cancels it.
 concurrency:
-  group: cfa4-required-${{ github.event.pull_request.number || github.ref }}
+  group: cfa4-required-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name == 'cfa4-full-validation') && 'full' || 'fast' }}
   cancel-in-progress: true
 
 env:
@@ -128,24 +129,59 @@ jobs:
         run: scripts/ci/validate-release.sh archive "$RUNNER_TEMP/ffmpeg-version.env" "$UBUNTU"
 
   # Required status check (ruleset "CFA4-FFmpeg"). Green only if every full-validation job really
-  # ran and succeeded in this run: on a PR without the label event they are skipped, so it is red.
+  # ran and succeeded: in this run, or (for a PR event that is not the label event, e.g. another
+  # label) in an earlier run of this workflow on the same head commit. A new commit has no such run,
+  # so without the label event the gate is red.
   cfa4-full-validation:
     if: always()
     needs: [release-docs, release-archive]
     name: cfa4-full-validation
     runs-on: ubuntu-26.04
     timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Every full-validation job succeeded
         env:
           RESULTS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          WORKFLOW_PATH: .github/workflows/cfa4-required-checks.yml
+          EVENT: ${{ github.event_name }}
         run: |
           python3 -I - <<'PY'
-          import json, os, sys
+          import json, os, subprocess, sys
+
+          def earlier_success() -> bool:
+              """An earlier run of this workflow on this head commit whose gate job succeeded."""
+              if os.environ["EVENT"] != "pull_request":
+                  return False
+              repo = os.environ["GITHUB_REPOSITORY"]
+              runs = json.loads(subprocess.run(
+                  ["gh", "api", f"repos/{repo}/actions/runs?head_sha={os.environ['HEAD_SHA']}&per_page=100",
+                   "--jq", "[.workflow_runs[] | {id, path}]"],
+                  check=True, capture_output=True, text=True).stdout)
+              for run in runs:
+                  if str(run["id"]) == os.environ["RUN_ID"] or run["path"] != os.environ["WORKFLOW_PATH"]:
+                      continue
+                  jobs = json.loads(subprocess.run(
+                      ["gh", "api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100",
+                       "--jq", "[.jobs[] | {name, conclusion}]"],
+                      check=True, capture_output=True, text=True).stdout)
+                  if any(j["name"] == "cfa4-full-validation" and j["conclusion"] == "success" for j in jobs):
+                      print(f"Run {run['id']} already validated this head commit.")
+                      return True
+              return False
+
           needs = json.loads(os.environ["RESULTS"])
           for job, info in sorted(needs.items()):
               print(f"{job}: {info.get('result')}")
           bad = {job: info.get("result") for job, info in needs.items() if info.get("result") != "success"}
+          if bad and earlier_success():
+              print("A teljes validáció ezen a fejen egy korábbi futásban sikeres volt.")
+              sys.exit(0)
           if bad:
               print("::error::A teljes validáció nem futott le sikeresen ezen a fejen: "
                     + ", ".join(f"{j}={r}" for j, r in sorted(bad.items()))

@@ -20,6 +20,17 @@ env_value() {
   printf '%s' "$value"
 }
 
+# Every README line with the hash names its own Ubuntu release and never the other one, and at
+# least one such line exists (a swapped table row fails).
+readme_row_has() {
+  local ubuntu="$1" sha="$2" other="$3" lines
+  lines="$(grep -F -- "$sha" README.md || true)"
+  [[ -n "$lines" ]] || die "README.md: the Ubuntu ${ubuntu} SHA-256 is not ${sha}"
+  if grep -vF -- "$ubuntu" <<<"$lines" | grep -q . || grep -qF -- "$other" <<<"$lines"; then
+    die "README.md: the Ubuntu ${ubuntu} SHA-256 ${sha} stands in a line that is not the Ubuntu ${ubuntu} row"
+  fi
+}
+
 check_docs() {
   local source_sha sha24 sha26 tag
   source_sha="$(env_value CFA4_FFMPEG_SOURCE_SHA256)"
@@ -27,10 +38,18 @@ check_docs() {
   sha26="$(env_value CFA4_FFMPEG_PREBUILT_SHA256_UBUNTU_26_04)"
   tag="$(env_value CFA4_FFMPEG_PREBUILT_TAG)"
   grep -qF "$source_sha" SOURCE.md || die "SOURCE.md: the source SHA-256 is not $source_sha"
-  grep -qF "$sha24" README.md || die "README.md: the Ubuntu 24.04 SHA-256 is not $sha24"
-  grep -qF "$sha26" README.md || die "README.md: the Ubuntu 26.04 SHA-256 is not $sha26"
+  readme_row_has "24.04" "$sha24" "26.04"
+  readme_row_has "26.04" "$sha26" "24.04"
   grep -qF "$tag" README.md || die "README.md does not name the release tag $tag"
   echo "SOURCE.md and README.md match $ENV_FILE (tag $tag)."
+}
+
+# Removes the download directory, and the installation only if this run created it.
+tmp=""
+installed_prefix=""
+cleanup() {
+  [[ -z "$tmp" ]] || rm -rf "$tmp"
+  [[ -z "$installed_prefix" ]] || sudo rm -rf -- "$installed_prefix"
 }
 
 check_archive() {
@@ -60,7 +79,7 @@ check_archive() {
 
   # 2. The downloaded archive and its .sha256 file give the same hash.
   tmp="$(mktemp -d)"
-  trap 'rm -rf "${tmp:-}"' EXIT
+  trap cleanup EXIT
   for file in "$asset" "${asset}.sha256"; do
     curl --fail --location --show-error --silent --retry 5 --retry-all-errors --retry-delay 5 \
       --proto '=https' --tlsv1.2 "https://github.com/${repo}/releases/download/${tag}/${file}" \
@@ -72,11 +91,13 @@ check_archive() {
   printf '%s  %s\n' "$expected" "${tmp}/${asset}" | sha256sum --check --strict --quiet
 
   # 3. One top-level directory, ffmpeg-VERSION/, as fetch-ffmpeg.sh requires.
-  if tar -tJf "${tmp}/${asset}" | grep -Ev "^ffmpeg-${version}(/|$)" | grep -q .; then
+  # Literal comparison of the first path component (no regular expression: "." in the version).
+  if ! tar -tJf "${tmp}/${asset}" | awk -F/ -v root="ffmpeg-${version}" '$1 != root { bad = 1 } END { exit bad }'; then
     die "unexpected paths in ${asset}"
   fi
-  [[ ! -e "$prefix" ]] || die "$prefix already exists on this runner"
+  [[ ! -e "$prefix" ]] || die "$prefix already exists on this host"
   sudo mkdir -p /opt/cfa4
+  installed_prefix="$prefix"
   sudo tar -xJf "${tmp}/${asset}" -C /opt/cfa4 --no-same-owner
   [[ -s "${prefix}/share/doc/ffmpeg/BUILDINFO" ]] || die "BUILDINFO is missing"
   [[ -s "${prefix}/share/doc/ffmpeg/HOST" ]] || die "HOST is missing"
