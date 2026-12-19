@@ -1,0 +1,155 @@
+name: CFA4 required checks
+
+# The two status checks the "CFA4-FFmpeg" ruleset requires on main
+# (CFA4-DEV-RULES-BEFEJEZES-001 FINAL 1.1, 5. szakasz, D6–D8):
+# - `cargo-check`: every PR. Compiles Rust only if this repository ever gets a Cargo workspace
+#   (R6.2: the only automatic compile gate); checks the workflows with actionlint and zizmor.
+# - `cfa4-full-validation`: the published FFmpeg archives against the hashes pinned in the
+#   CFA4-editor packaging/ffmpeg-version.env (R5.11). On a PR it runs only on the
+#   `cfa4-full-validation` label event (the gazda adds it, coordination §3b); without that run the
+#   gate is red. Remove and re-add the label to repeat it on a new head.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cfa4-required-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+  ZIZMOR_VERSION: "1.32.0"
+  ZIZMOR_SHA256: "84a6acb975accc13408786a2bd274b572537ca19c933ebbc13e78f3988562071"
+  # R5.11: the archive hashes are pinned only in this file of the CFA4-editor.
+  CFA4_FFMPEG_ENV_REPO: ubuntuokos/CFA4-editor
+  CFA4_FFMPEG_ENV_PATH: packaging/ffmpeg-version.env
+
+jobs:
+  cargo-check:
+    name: cargo-check
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust workspace (cargo check, only if there is one)
+        run: |
+          mapfile -t manifests < <(git ls-files -- 'Cargo.toml' '*/Cargo.toml')
+          if [ "${#manifests[@]}" -eq 0 ]; then
+            echo "Nincs Rust-projekt (Cargo.toml) ebben a tárolóban: nincs mit fordítani."
+            exit 0
+          fi
+          if [ ! -f Cargo.toml ]; then
+            echo "::error::Rust-kód csak a gyökér Cargo-workspace-ben lehet; talált manifestek: ${manifests[*]}"
+            exit 1
+          fi
+          rustup show active-toolchain || rustup toolchain install
+          cargo check --workspace --all-targets --locked
+
+      - name: Install actionlint and zizmor (pinned, SHA-256 verified)
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          name="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -sSfL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/$name" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${name}"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$name" | sha256sum --check --strict -
+          tar -xzf "$RUNNER_TEMP/$name" -C "$tools" actionlint
+          python3 -m venv "$RUNNER_TEMP/zizmor"
+          echo "zizmor==${ZIZMOR_VERSION} --hash=sha256:${ZIZMOR_SHA256}" > "$RUNNER_TEMP/zizmor.txt"
+          "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/zizmor.txt"
+          ln -s "$RUNNER_TEMP/zizmor/bin/zizmor" "$tools/zizmor"
+          echo "$tools" >> "$GITHUB_PATH"
+
+      - name: actionlint
+        run: actionlint -color
+
+      - name: zizmor
+        run: zizmor --offline --format=github .github/workflows
+
+  release-docs:
+    if: github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'cfa4-full-validation')
+    name: Release documents match the pinned hashes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pinned values from the CFA4-editor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/${CFA4_FFMPEG_ENV_REPO}/contents/${CFA4_FFMPEG_ENV_PATH}?ref=main" \
+            > "$RUNNER_TEMP/ffmpeg-version.env"
+      - name: SOURCE.md and README.md
+        run: scripts/ci/validate-release.sh docs "$RUNNER_TEMP/ffmpeg-version.env"
+
+  release-archive:
+    if: github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'cfa4-full-validation')
+    name: Release archive (Ubuntu ${{ matrix.ubuntu }})
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ["24.04", "26.04"]
+    runs-on: ubuntu-${{ matrix.ubuntu }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pinned values from the CFA4-editor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/${CFA4_FFMPEG_ENV_REPO}/contents/${CFA4_FFMPEG_ENV_PATH}?ref=main" \
+            > "$RUNNER_TEMP/ffmpeg-version.env"
+      - name: Digest, .sha256, pinned hash, contents, and the binaries run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UBUNTU: ${{ matrix.ubuntu }}
+        run: scripts/ci/validate-release.sh archive "$RUNNER_TEMP/ffmpeg-version.env" "$UBUNTU"
+
+  # Required status check (ruleset "CFA4-FFmpeg"). Green only if every full-validation job really
+  # ran and succeeded in this run: on a PR without the label event they are skipped, so it is red.
+  cfa4-full-validation:
+    if: always()
+    needs: [release-docs, release-archive]
+    name: cfa4-full-validation
+    runs-on: ubuntu-26.04
+    timeout-minutes: 2
+    steps:
+      - name: Every full-validation job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, sys
+          needs = json.loads(os.environ["RESULTS"])
+          for job, info in sorted(needs.items()):
+              print(f"{job}: {info.get('result')}")
+          bad = {job: info.get("result") for job, info in needs.items() if info.get("result") != "success"}
+          if bad:
+              print("::error::A teljes validáció nem futott le sikeresen ezen a fejen: "
+                    + ", ".join(f"{j}={r}" for j, r in sorted(bad.items()))
+                    + ". A gazda tegye fel a 'cfa4-full-validation' címkét (ismétléshez vegye le és tegye vissza), vagy indítsa kézzel.")
+              sys.exit(1)
+          print("A teljes validáció sikeres ezen a fejen.")
+          PY
