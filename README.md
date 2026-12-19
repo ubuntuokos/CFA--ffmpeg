@@ -28,7 +28,9 @@ A teljes hash a `.sha256` fájlban van; a kiadás-workflow ellenőrzi.
 
 ## Kiadás létrehozása
 
-Actions → „Release FFmpeg” → Run workflow (a CFA4-editor kiadásából másol, hash-ellenőrzéssel).
+A kiadásokat a CFA4-editor „CFA4 prebuilt FFmpeg” workflow-ja (`.github/workflows/cfa4-ffmpeg-prebuilt.yml`)
+fordítja és tölti fel közvetlenül ide; ebben a tárolóban nincs kiadó workflow (R5.11: az FFmpeg egyetlen
+forrása ez a tároló, semmi nem másol a CFA4-editor kiadásaiból). Lépések: lent, „Új kiadás létrehozása”.
 
 ## Használat más projektekből
 
@@ -88,10 +90,9 @@ A CFA4-editorban mindez egy lépés: `scripts/dev/fetch-ffmpeg.sh` (a címke és
 
 1. A CFA4-editorban a `packaging/ffmpeg-version.env`-ben állítsd be az új verziót/címkét
    (`CFA4_FFMPEG_PREBUILT_TAG`), és futtasd a „CFA4 prebuilt FFmpeg” workflow-t (Actions → Run workflow):
-   ez lefordítja mindkét Ubuntu-célra az archívumokat és a `.sha256` fájlokat.
+   ez lefordítja mindkét Ubuntu-célra az archívumokat és a `.sha256` fájlokat, és közvetlenül ennek a
+   tárolónak a kiadásába tölti fel őket. A feltöltéshez a CFA4-editorban kell a `CFA4_FFMPEG_RELEASE_TOKEN`
+   titok (Contents: write ezen a tárolón); a már kiadott archívumot a workflow kihagyja.
 2. Ellenőrizd a kiadás hash-eit, és írd be őket a `packaging/ffmpeg-version.env`-be
    (`CFA4_FFMPEG_PREBUILT_SHA256_UBUNTU_24_04`, `…_26_04`).
-3. Ebben a tárolóban: Actions → „Release FFmpeg” → Run workflow → add meg az új címkét. A workflow a
-   CFA4-editor azonos című kiadásából másolja az archívumokat, `sha256sum -c`-vel ellenőriz, majd kiadást
-   hoz létre itt. (Ha a CFA4-editor privát lenne, vegyél fel `SRC_TOKEN` titkot.)
-4. Frissítsd ebben a README-ben a táblázatot és a `SOURCE.md`-t az új címkével és hash-ekkel.
+3. Frissítsd ebben a README-ben a táblázatot és a `SOURCE.md`-t az új címkével és hash-ekkel.
