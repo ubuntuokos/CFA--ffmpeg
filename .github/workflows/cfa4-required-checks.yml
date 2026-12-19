@@ -179,7 +179,9 @@ jobs:
           def full_run_state() -> str:
               """The state of the NEWEST full-validation run on this head (one whose release jobs
               were not skipped): 'success', 'running' or 'none' (none, or the newest one failed).
-              An older success never covers a newer full run that is running or failed."""
+              An older success never covers a newer full run that is running or failed. A run
+              that ended without any job (e.g. cancelled while pending) validated nothing and is
+              skipped: an older success on the same head commit validated the same content."""
               repo = os.environ["GITHUB_REPOSITORY"]
               runs = []
               for page in range(1, MAX_PAGES + 1):  # every run on this head, not only the first 100

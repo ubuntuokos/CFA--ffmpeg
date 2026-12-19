@@ -124,8 +124,11 @@ check_archive() {
   "$EDITOR/scripts/dev/fetch-ffmpeg.sh" || die "fetch-ffmpeg.sh (CFA4-editor) refused ${asset}"
   # fetch-ffmpeg.sh runs only ffmpeg; the release contract (README) also ships a working ffprobe.
   [[ -x "${prefix}/bin/ffprobe" ]] || die "${asset} has no bin/ffprobe"
-  [[ "$("${prefix}/bin/ffprobe" -version 2>/dev/null | awk 'NR==1 {print $3}')" == "$version" ]] \
-    || die "bin/ffprobe in ${asset} does not run or is not version ${version}"
+  local probe_version
+  probe_version="$("${prefix}/bin/ffprobe" -version 2>/dev/null | awk 'NR==1 {print $3}')" \
+    || die "bin/ffprobe in ${asset} does not run"
+  [[ "$probe_version" == "$version" ]] \
+    || die "bin/ffprobe in ${asset} reports version '${probe_version}', expected ${version}"
 
   # 4. Licence, licence files, no patent-restricted library, every dependency from an Ubuntu
   #    package: the editor's packaging step (stage-ffmpeg.sh), run as for a bundle.
