@@ -129,15 +129,16 @@ jobs:
         run: scripts/ci/validate-release.sh archive "$RUNNER_TEMP/ffmpeg-version.env" "$UBUNTU"
 
   # Required status check (ruleset "CFA4-FFmpeg"). Green only if every full-validation job really
-  # ran and succeeded: in this run, or (for a PR event that is not the label event, e.g. another
-  # label) in an earlier run of this workflow on the same head commit. A new commit has no such run,
-  # so without the label event the gate is red.
+  # ran and succeeded: in this run, or, when this run skipped them all (a PR event that is not the
+  # label event, e.g. another label), in a full-validation run on the same head commit; a full run
+  # still in progress is waited for. A failed or cancelled job is never covered by an earlier run,
+  # and a new commit has no earlier run, so without the label event the gate is red.
   cfa4-full-validation:
     if: always()
     needs: [release-docs, release-archive]
     name: cfa4-full-validation
     runs-on: ubuntu-26.04
-    timeout-minutes: 2
+    timeout-minutes: 35
     permissions:
       actions: read
       contents: read
@@ -152,40 +153,60 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           python3 -I - <<'PY'
-          import json, os, subprocess, sys
+          import json, os, subprocess, sys, time
 
-          def earlier_success() -> bool:
-              """An earlier run of this workflow on this head commit whose gate job succeeded."""
-              if os.environ["EVENT"] != "pull_request":
-                  return False
+          RELEASE_JOBS = ("Release documents", "Release archive")
+          WAIT_SECONDS = 30 * 60
+
+          def gh(path: str, jq: str) -> list:
+              out = subprocess.run(["gh", "api", path, "--jq", jq], check=True, capture_output=True, text=True)
+              return json.loads(out.stdout)
+
+          def full_run_state() -> str:
+              """'success' if a full-validation run on this head passed, 'running' if one is still
+              going, otherwise 'none'. A full run is one whose release jobs were not skipped."""
               repo = os.environ["GITHUB_REPOSITORY"]
-              runs = json.loads(subprocess.run(
-                  ["gh", "api", f"repos/{repo}/actions/runs?head_sha={os.environ['HEAD_SHA']}&per_page=100",
-                   "--jq", "[.workflow_runs[] | {id, path}]"],
-                  check=True, capture_output=True, text=True).stdout)
+              runs = gh(f"repos/{repo}/actions/runs?head_sha={os.environ['HEAD_SHA']}&per_page=100",
+                        "[.workflow_runs[] | {id, path, status}]")
+              running = False
               for run in runs:
                   if str(run["id"]) == os.environ["RUN_ID"] or run["path"] != os.environ["WORKFLOW_PATH"]:
                       continue
-                  jobs = json.loads(subprocess.run(
-                      ["gh", "api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100",
-                       "--jq", "[.jobs[] | {name, conclusion}]"],
-                      check=True, capture_output=True, text=True).stdout)
+                  jobs = gh(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100",
+                            "[.jobs[] | {name, status, conclusion}]")
+                  release = [j for j in jobs if j["name"].startswith(RELEASE_JOBS)]
+                  if not release:
+                      running = running or run["status"] != "completed"  # jobs not created yet
+                      continue
+                  if all(j["conclusion"] == "skipped" for j in release):
+                      continue  # not a full-validation run
                   if any(j["name"] == "cfa4-full-validation" and j["conclusion"] == "success" for j in jobs):
                       print(f"Run {run['id']} already validated this head commit.")
-                      return True
-              return False
+                      return "success"
+                  if run["status"] != "completed":
+                      running = True
+              return "running" if running else "none"
 
           needs = json.loads(os.environ["RESULTS"])
           for job, info in sorted(needs.items()):
               print(f"{job}: {info.get('result')}")
-          bad = {job: info.get("result") for job, info in needs.items() if info.get("result") != "success"}
-          if bad and earlier_success():
-              print("A teljes validáció ezen a fejen egy korábbi futásban sikeres volt.")
+          results = {info.get("result") for info in needs.values()}
+          if results == {"success"}:
+              print("A teljes validáció sikeres ezen a fejen.")
               sys.exit(0)
-          if bad:
-              print("::error::A teljes validáció nem futott le sikeresen ezen a fejen: "
-                    + ", ".join(f"{j}={r}" for j, r in sorted(bad.items()))
-                    + ". A gazda tegye fel a 'cfa4-full-validation' címkét (ismétléshez vegye le és tegye vissza), vagy indítsa kézzel.")
-              sys.exit(1)
-          print("A teljes validáció sikeres ezen a fejen.")
+          if results == {"skipped"} and os.environ["EVENT"] == "pull_request":
+              deadline = time.monotonic() + WAIT_SECONDS
+              while True:
+                  state = full_run_state()
+                  if state == "success":
+                      print("A teljes validáció ezen a fejen egy másik futásban sikeres volt.")
+                      sys.exit(0)
+                  if state == "none" or time.monotonic() > deadline:
+                      break
+                  print("Egy teljes validáció még fut ezen a fejen; várok rá.")
+                  time.sleep(20)
+          print("::error::A teljes validáció nem futott le sikeresen ezen a fejen: "
+                + ", ".join(f"{j}={i.get('result')}" for j, i in sorted(needs.items()))
+                + ". A gazda tegye fel a 'cfa4-full-validation' címkét (ismétléshez vegye le és tegye vissza), vagy indítsa kézzel.")
+          sys.exit(1)
           PY
