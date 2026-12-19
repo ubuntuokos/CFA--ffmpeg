@@ -170,6 +170,7 @@ jobs:
 
           RELEASE_JOBS = ("Release documents", "Release archive")
           WAIT_SECONDS = 30 * 60
+          MAX_PAGES = 50
 
           def gh(path: str, jq: str) -> list:
               out = subprocess.run(["gh", "api", path, "--jq", jq], check=True, capture_output=True, text=True)
@@ -180,8 +181,16 @@ jobs:
               were not skipped): 'success', 'running' or 'none' (none, or the newest one failed).
               An older success never covers a newer full run that is running or failed."""
               repo = os.environ["GITHUB_REPOSITORY"]
-              runs = gh(f"repos/{repo}/actions/runs?head_sha={os.environ['HEAD_SHA']}&per_page=100",
-                        "[.workflow_runs[] | {id, path, status, run_started_at}]")
+              runs = []
+              for page in range(1, MAX_PAGES + 1):  # every run on this head, not only the first 100
+                  batch = gh(f"repos/{repo}/actions/runs?head_sha={os.environ['HEAD_SHA']}"
+                             f"&per_page=100&page={page}",
+                             "[.workflow_runs[] | {id, path, status, run_started_at}]")
+                  runs.extend(batch)
+                  if len(batch) < 100:
+                      break
+              else:
+                  print(f"More than {MAX_PAGES * 100} runs on this head commit; only the newest were read.")
               runs.sort(key=lambda r: (r["run_started_at"] or "", r["id"]), reverse=True)
               for run in runs:
                   if str(run["id"]) == os.environ["RUN_ID"] or run["path"] != os.environ["WORKFLOW_PATH"]:

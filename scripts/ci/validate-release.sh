@@ -14,7 +14,7 @@
 #   scripts/ci/validate-release.sh archive EDITOR UBUNTU    one archive (UBUNTU: 24.04 or 26.04),
 #                                                           on a host of the same Ubuntu release
 # Needs: bash, curl, xz, tar, sha256sum; for "archive" also gh (GH_TOKEN), sudo, apt-get,
-# dpkg-query, readelf, patchelf (stage-ffmpeg.sh).
+# dpkg-query, flock, readelf, patchelf (stage-ffmpeg.sh).
 set -euo pipefail
 
 die() { echo "::error::$*" >&2; exit 1; }
@@ -33,7 +33,8 @@ readme_row_has() {
   local ubuntu="$1" sha="$2" other="$3" lines
   lines="$(grep -F -- "$sha" README.md || true)"
   [[ -n "$lines" ]] || die "README.md: the Ubuntu ${ubuntu} SHA-256 is not ${sha}"
-  if grep -vF -- "$ubuntu" <<<"$lines" | grep -q . || grep -qF -- "$other" <<<"$lines"; then
+  # grep . >/dev/null reads all input (grep -q could stop early: SIGPIPE under pipefail).
+  if grep -vF -- "$ubuntu" <<<"$lines" | grep . >/dev/null || grep -F -- "$other" <<<"$lines" >/dev/null; then
     die "README.md: the Ubuntu ${ubuntu} SHA-256 ${sha} stands in a line that is not the Ubuntu ${ubuntu} row"
   fi
 }
@@ -60,7 +61,7 @@ cleanup() {
 }
 
 check_archive() {
-  local ubuntu="$1" version repo tag key expected asset digest host prefix listed listed_name
+  local ubuntu="$1" version repo tag key expected asset digest host prefix listed listed_name lock_fd
   [[ "$ubuntu" == 24.04 || "$ubuntu" == 26.04 ]] || die "unsupported Ubuntu release: $ubuntu"
   # shellcheck source=/dev/null
   host="$(. /etc/os-release && echo "${ID:-}:${VERSION_ID:-}")"
@@ -76,6 +77,10 @@ check_archive() {
     || die "CFA4_FFMPEG_PREBUILT_REPO is $repo, not this repository"
   asset="cfa4-ffmpeg-${version}-ubuntu${ubuntu}-x86_64.tar.xz"
   prefix="/opt/cfa4/ffmpeg-${version}"
+  # One archive check per host at a time: the lock is held until exit, so the EXIT trap (which
+  # removes only the prefix this run installed) finishes before another run can check the prefix.
+  exec {lock_fd}>"${TMPDIR:-/tmp}/cfa4-validate-release.lock"
+  flock -n "$lock_fd" || die "another validate-release.sh archive run is active on this host"
   [[ ! -e "$prefix" ]] || die "$prefix already exists on this host"
 
   # 1. The release asset's GitHub digest and its .sha256 file are the pinned hash.
@@ -117,6 +122,10 @@ check_archive() {
   # 3. Download, hash, layout, files, version: the editor's own installer (not repeated here).
   installed_prefix="$prefix"
   "$EDITOR/scripts/dev/fetch-ffmpeg.sh" || die "fetch-ffmpeg.sh (CFA4-editor) refused ${asset}"
+  # fetch-ffmpeg.sh runs only ffmpeg; the release contract (README) also ships a working ffprobe.
+  [[ -x "${prefix}/bin/ffprobe" ]] || die "${asset} has no bin/ffprobe"
+  [[ "$("${prefix}/bin/ffprobe" -version 2>/dev/null | awk 'NR==1 {print $3}')" == "$version" ]] \
+    || die "bin/ffprobe in ${asset} does not run or is not version ${version}"
 
   # 4. Licence, licence files, no patent-restricted library, every dependency from an Ubuntu
   #    package: the editor's packaging step (stage-ffmpeg.sh), run as for a bundle.
