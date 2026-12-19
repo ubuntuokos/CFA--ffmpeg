@@ -24,7 +24,7 @@ sha256sum -c "cfa4-ffmpeg-9.1-ubuntu${UBU}-x86_64.tar.xz.sha256"
 | 24.04 | `9279d6ab…` |
 | 26.04 | `4206f931…` |
 
-A teljes hash a `.sha256` fájlban van; a kiadás-workflow ellenőrzi.
+A teljes hash a `.sha256` fájlban van; a `cfa4-full-validation` ellenőrzés vizsgálja (lent, „Ellenőrzések”).
 
 ## Kiadás létrehozása
 
@@ -100,3 +100,16 @@ A CFA4-editorban mindez egy lépés: `scripts/dev/fetch-ffmpeg.sh` (a címke és
 2. Ellenőrizd a kiadás hash-eit, és írd be őket a `packaging/ffmpeg-version.env`-be
    (`CFA4_FFMPEG_PREBUILT_SHA256_UBUNTU_24_04`, `…_26_04`).
 3. Frissítsd ebben a README-ben a táblázatot és a `SOURCE.md`-t az új címkével és hash-ekkel.
+
+## Ellenőrzések
+
+A `main` szabálysora (ruleset „CFA4-FFmpeg”) két ellenőrzést vár; mindkettőt a `.github/workflows/cfa4-required-checks.yml` adja
+(CFA4-DEV-RULES-BEFEJEZES-001 FINAL 1.3, 5. szakasz):
+
+| Ellenőrzés | Mikor fut | Mit néz |
+|---|---|---|
+| `cargo-check` | minden PR-on | Rust-kód nincs a tárolóban; ha egyszer lesz, `cargo check` fordítja. A workflow-kat az `actionlint` és a `zizmor` ellenőrzi. |
+| `cfa4-full-validation` | PR-on csak a `cfa4-full-validation` címkével (a gazda teszi fel), kézi indításkor és `main`-pushkor; címke nélkül piros | A kiadás archívumainak GitHub-digestje és `.sha256` fájlja egyezik a CFA4-editor `packaging/ffmpeg-version.env` értékével; a `HOST` csomagjai telepíthetők; az archívumot a CFA4-editor saját `scripts/dev/fetch-ffmpeg.sh` (hash, felépítés, verzió, az `ffmpeg` futása) és `packaging/linux/stage-ffmpeg.sh` (licenc, licencfájlok, x264/x265 nélkül, függőségek) szkriptje elfogadja, és az `ffmpeg` mellett az `ffprobe` is elindul Ubuntu 24.04-en és 26.04-en; a `SOURCE.md` és ez a README a rögzített hash-eket írja. Az editor ellenőrzéseit nem másolja, hanem futtatja. |
+
+Helyben, egy CFA4-editor-checkouttal: `scripts/ci/validate-release.sh docs <CFA4-editor>` és
+`scripts/ci/validate-release.sh archive <CFA4-editor> <24.04|26.04>` (az utóbbi azonos Ubuntu-verziójú gépen).
