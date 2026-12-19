@@ -1,0 +1,242 @@
+name: CFA4 required checks
+
+# The two status checks the "CFA4-FFmpeg" ruleset requires on main
+# (CFA4-DEV-RULES-BEFEJEZES-001 FINAL 1.3, 5. szakasz, D6–D10):
+# - `cargo-check`: every PR. Compiles Rust only if this repository ever gets a Cargo workspace
+#   (R6.2: the only automatic compile gate); checks the workflows with actionlint and zizmor.
+# - `cfa4-full-validation`: the published FFmpeg archives against the hashes pinned in the
+#   CFA4-editor packaging/ffmpeg-version.env (R5.11). On a PR it runs only on the
+#   `cfa4-full-validation` label event (the gazda adds it, coordination §3b); without that run the
+#   gate is red. Remove and re-add the label to repeat it on a new head.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A full-validation label run has its own group, so no other PR event (another label) cancels it.
+concurrency:
+  group: cfa4-required-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name == 'cfa4-full-validation') && 'full' || 'fast' }}
+  cancel-in-progress: true
+
+env:
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+  ZIZMOR_VERSION: "1.32.0"
+  ZIZMOR_SHA256: "84a6acb975accc13408786a2bd274b572537ca19c933ebbc13e78f3988562071"
+
+jobs:
+  cargo-check:
+    name: cargo-check
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust workspace (cargo check, only if there is one)
+        run: |
+          mapfile -t manifests < <(git ls-files -- 'Cargo.toml' '*/Cargo.toml')
+          if [ "${#manifests[@]}" -eq 0 ]; then
+            echo "Nincs Rust-projekt (Cargo.toml) ebben a tárolóban: nincs mit fordítani."
+            exit 0
+          fi
+          if [ ! -f Cargo.toml ]; then
+            echo "::error::Rust-kód csak a gyökér Cargo-workspace-ben lehet; talált manifestek: ${manifests[*]}"
+            exit 1
+          fi
+          rustup show active-toolchain || rustup toolchain install
+          cargo check --workspace --all-targets --locked
+
+      - name: Install actionlint and zizmor (pinned, SHA-256 verified)
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          name="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -sSfL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/$name" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${name}"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$name" | sha256sum --check --strict -
+          tar -xzf "$RUNNER_TEMP/$name" -C "$tools" actionlint
+          python3 -m venv "$RUNNER_TEMP/zizmor"
+          echo "zizmor==${ZIZMOR_VERSION} --hash=sha256:${ZIZMOR_SHA256}" > "$RUNNER_TEMP/zizmor.txt"
+          "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/zizmor.txt"
+          ln -s "$RUNNER_TEMP/zizmor/bin/zizmor" "$tools/zizmor"
+          echo "$tools" >> "$GITHUB_PATH"
+
+      - name: actionlint
+        run: actionlint -color
+
+      - name: zizmor
+        run: zizmor --offline --format=github .github/workflows
+
+  release-docs:
+    if: github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'cfa4-full-validation')
+    name: Release documents match the pinned hashes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # R5.11: the archive hashes are pinned only in packaging/ffmpeg-version.env of the
+      # CFA4-editor; its fetch-ffmpeg.sh and stage-ffmpeg.sh are reused, not copied (FINAL 1.3, 5f).
+      - name: CFA4-editor (main) packaging scripts and pinned values
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ubuntuokos/CFA4-editor
+          ref: main
+          path: editor
+          persist-credentials: false
+          sparse-checkout: |
+            packaging
+            scripts/dev/fetch-ffmpeg.sh
+          sparse-checkout-cone-mode: false
+      - name: CFA4-editor commit
+        run: git -C editor rev-parse HEAD
+      - name: SOURCE.md and README.md
+        run: scripts/ci/validate-release.sh docs editor
+
+  release-archive:
+    if: github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'cfa4-full-validation')
+    name: Release archive (Ubuntu ${{ matrix.ubuntu }})
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ["24.04", "26.04"]
+    runs-on: ubuntu-${{ matrix.ubuntu }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # R5.11: the archive hashes are pinned only in packaging/ffmpeg-version.env of the
+      # CFA4-editor; its fetch-ffmpeg.sh and stage-ffmpeg.sh are reused, not copied (FINAL 1.3, 5f).
+      - name: CFA4-editor (main) packaging scripts and pinned values
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ubuntuokos/CFA4-editor
+          ref: main
+          path: editor
+          persist-credentials: false
+          sparse-checkout: |
+            packaging
+            scripts/dev/fetch-ffmpeg.sh
+          sparse-checkout-cone-mode: false
+      - name: CFA4-editor commit
+        run: git -C editor rev-parse HEAD
+      - name: Digest, .sha256, HOST packages, fetch-ffmpeg.sh and stage-ffmpeg.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UBUNTU: ${{ matrix.ubuntu }}
+        run: scripts/ci/validate-release.sh archive editor "$UBUNTU"
+
+  # Required status check (ruleset "CFA4-FFmpeg"). Green only if every full-validation job really
+  # ran and succeeded: in this run, or, when this run skipped them all (a PR event that is not the
+  # label event, e.g. another label), in the newest full-validation run on the same head commit;
+  # if that one is still in progress, it is waited for. A failed or cancelled job is never covered by an earlier run,
+  # and a new commit has no earlier run, so without the label event the gate is red.
+  cfa4-full-validation:
+    if: always()
+    needs: [release-docs, release-archive]
+    name: cfa4-full-validation
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Every full-validation job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          WORKFLOW_PATH: .github/workflows/cfa4-required-checks.yml
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, subprocess, sys, time
+
+          RELEASE_JOBS = ("Release documents", "Release archive")
+          WAIT_SECONDS = 30 * 60
+          MAX_PAGES = 10  # the head_sha filter returns at most 1000 runs (GitHub REST API)
+
+          def gh(path: str, jq: str) -> list:
+              out = subprocess.run(["gh", "api", path, "--jq", jq], check=True, capture_output=True, text=True)
+              return json.loads(out.stdout)
+
+          def full_run_state() -> str:
+              """The state of the NEWEST full-validation run on this head (one whose release jobs
+              were not skipped): 'success', 'running' or 'none' (none, or the newest one failed).
+              An older success never covers a newer full run that is running or failed. A run
+              that ended without any job (e.g. cancelled while pending) validated nothing and is
+              skipped: an older success on the same head commit validated the same content."""
+              repo = os.environ["GITHUB_REPOSITORY"]
+              runs = []
+              for page in range(1, MAX_PAGES + 1):  # every run on this head, not only the first 100
+                  batch = gh(f"repos/{repo}/actions/runs?head_sha={os.environ['HEAD_SHA']}"
+                             f"&per_page=100&page={page}",
+                             "[.workflow_runs[] | {id, path, status, run_started_at}]")
+                  runs.extend(batch)
+                  if len(batch) < 100:
+                      break
+              else:
+                  print(f"::warning::More than {MAX_PAGES * 100} runs on this head commit; GitHub lists only "
+                        "1000, so an older full validation may be missing. Remove and re-add the "
+                        "'cfa4-full-validation' label to validate this head again.")
+              runs.sort(key=lambda r: (r["run_started_at"] or "", r["id"]), reverse=True)
+              for run in runs:
+                  if str(run["id"]) == os.environ["RUN_ID"] or run["path"] != os.environ["WORKFLOW_PATH"]:
+                      continue
+                  jobs = gh(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100",
+                            "[.jobs[] | {name, status, conclusion}]")
+                  release = [j for j in jobs if j["name"].startswith(RELEASE_JOBS)]
+                  if not release:
+                      if run["status"] != "completed":
+                          return "running"  # jobs not created yet: may be a full run
+                      continue
+                  if all(j["conclusion"] == "skipped" for j in release):
+                      continue  # not a full-validation run
+                  if run["status"] != "completed":
+                      return "running"
+                  if any(j["name"] == "cfa4-full-validation" and j["conclusion"] == "success" for j in jobs):
+                      print(f"Run {run['id']}, the newest full validation, passed on this head commit.")
+                      return "success"
+                  print(f"Run {run['id']}, the newest full validation, did not pass on this head commit.")
+                  return "none"
+              return "none"
+
+          needs = json.loads(os.environ["RESULTS"])
+          for job, info in sorted(needs.items()):
+              print(f"{job}: {info.get('result')}")
+          results = {info.get("result") for info in needs.values()}
+          if results == {"success"}:
+              print("A teljes validáció sikeres ezen a fejen.")
+              sys.exit(0)
+          if results == {"skipped"} and os.environ["EVENT"] == "pull_request":
+              deadline = time.monotonic() + WAIT_SECONDS
+              while True:
+                  state = full_run_state()
+                  if state == "success":
+                      print("A teljes validáció ezen a fejen egy másik futásban sikeres volt.")
+                      sys.exit(0)
+                  if state == "none" or time.monotonic() > deadline:
+                      break
+                  print("Egy teljes validáció még fut ezen a fejen; várok rá.")
+                  time.sleep(20)
+          print("::error::A teljes validáció nem futott le sikeresen ezen a fejen: "
+                + ", ".join(f"{j}={i.get('result')}" for j, i in sorted(needs.items()))
+                + ". A gazda tegye fel a 'cfa4-full-validation' címkét (ismétléshez vegye le és tegye vissza), vagy indítsa kézzel.")
+          sys.exit(1)
+          PY
