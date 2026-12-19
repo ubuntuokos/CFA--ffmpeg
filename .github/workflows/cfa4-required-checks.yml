@@ -130,8 +130,8 @@ jobs:
 
   # Required status check (ruleset "CFA4-FFmpeg"). Green only if every full-validation job really
   # ran and succeeded: in this run, or, when this run skipped them all (a PR event that is not the
-  # label event, e.g. another label), in a full-validation run on the same head commit; a full run
-  # still in progress is waited for. A failed or cancelled job is never covered by an earlier run,
+  # label event, e.g. another label), in the newest full-validation run on the same head commit;
+  # if that one is still in progress, it is waited for. A failed or cancelled job is never covered by an earlier run,
   # and a new commit has no earlier run, so without the label event the gate is red.
   cfa4-full-validation:
     if: always()
@@ -163,12 +163,13 @@ jobs:
               return json.loads(out.stdout)
 
           def full_run_state() -> str:
-              """'success' if a full-validation run on this head passed, 'running' if one is still
-              going, otherwise 'none'. A full run is one whose release jobs were not skipped."""
+              """The state of the NEWEST full-validation run on this head (one whose release jobs
+              were not skipped): 'success', 'running' or 'none' (none, or the newest one failed).
+              An older success never covers a newer full run that is running or failed."""
               repo = os.environ["GITHUB_REPOSITORY"]
               runs = gh(f"repos/{repo}/actions/runs?head_sha={os.environ['HEAD_SHA']}&per_page=100",
-                        "[.workflow_runs[] | {id, path, status}]")
-              running = False
+                        "[.workflow_runs[] | {id, path, status, run_started_at}]")
+              runs.sort(key=lambda r: (r["run_started_at"] or "", r["id"]), reverse=True)
               for run in runs:
                   if str(run["id"]) == os.environ["RUN_ID"] or run["path"] != os.environ["WORKFLOW_PATH"]:
                       continue
@@ -176,16 +177,19 @@ jobs:
                             "[.jobs[] | {name, status, conclusion}]")
                   release = [j for j in jobs if j["name"].startswith(RELEASE_JOBS)]
                   if not release:
-                      running = running or run["status"] != "completed"  # jobs not created yet
+                      if run["status"] != "completed":
+                          return "running"  # jobs not created yet: may be a full run
                       continue
                   if all(j["conclusion"] == "skipped" for j in release):
                       continue  # not a full-validation run
-                  if any(j["name"] == "cfa4-full-validation" and j["conclusion"] == "success" for j in jobs):
-                      print(f"Run {run['id']} already validated this head commit.")
-                      return "success"
                   if run["status"] != "completed":
-                      running = True
-              return "running" if running else "none"
+                      return "running"
+                  if any(j["name"] == "cfa4-full-validation" and j["conclusion"] == "success" for j in jobs):
+                      print(f"Run {run['id']}, the newest full validation, passed on this head commit.")
+                      return "success"
+                  print(f"Run {run['id']}, the newest full validation, did not pass on this head commit.")
+                  return "none"
+              return "none"
 
           needs = json.loads(os.environ["RESULTS"])
           for job, info in sorted(needs.items()):
