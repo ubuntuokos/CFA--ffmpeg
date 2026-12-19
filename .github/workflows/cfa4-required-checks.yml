@@ -1,7 +1,7 @@
 name: CFA4 required checks
 
 # The two status checks the "CFA4-FFmpeg" ruleset requires on main
-# (CFA4-DEV-RULES-BEFEJEZES-001 FINAL 1.1, 5. szakasz, D6–D8):
+# (CFA4-DEV-RULES-BEFEJEZES-001 FINAL 1.3, 5. szakasz, D6–D10):
 # - `cargo-check`: every PR. Compiles Rust only if this repository ever gets a Cargo workspace
 #   (R6.2: the only automatic compile gate); checks the workflows with actionlint and zizmor.
 # - `cfa4-full-validation`: the published FFmpeg archives against the hashes pinned in the
@@ -30,9 +30,6 @@ env:
   ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
   ZIZMOR_VERSION: "1.32.0"
   ZIZMOR_SHA256: "84a6acb975accc13408786a2bd274b572537ca19c933ebbc13e78f3988562071"
-  # R5.11: the archive hashes are pinned only in this file of the CFA4-editor.
-  CFA4_FFMPEG_ENV_REPO: ubuntuokos/CFA4-editor
-  CFA4_FFMPEG_ENV_PATH: packaging/ffmpeg-version.env
 
 jobs:
   cargo-check:
@@ -91,15 +88,23 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Pinned values from the CFA4-editor
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api -H 'Accept: application/vnd.github.raw' \
-            "repos/${CFA4_FFMPEG_ENV_REPO}/contents/${CFA4_FFMPEG_ENV_PATH}?ref=main" \
-            > "$RUNNER_TEMP/ffmpeg-version.env"
+      # R5.11: the archive hashes are pinned only in packaging/ffmpeg-version.env of the
+      # CFA4-editor; its fetch-ffmpeg.sh and stage-ffmpeg.sh are reused, not copied (FINAL 1.3, 5f).
+      - name: CFA4-editor (main) packaging scripts and pinned values
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ubuntuokos/CFA4-editor
+          ref: main
+          path: editor
+          persist-credentials: false
+          sparse-checkout: |
+            packaging
+            scripts/dev/fetch-ffmpeg.sh
+          sparse-checkout-cone-mode: false
+      - name: CFA4-editor commit
+        run: git -C editor rev-parse HEAD
       - name: SOURCE.md and README.md
-        run: scripts/ci/validate-release.sh docs "$RUNNER_TEMP/ffmpeg-version.env"
+        run: scripts/ci/validate-release.sh docs editor
 
   release-archive:
     if: github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'cfa4-full-validation')
@@ -115,18 +120,26 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Pinned values from the CFA4-editor
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api -H 'Accept: application/vnd.github.raw' \
-            "repos/${CFA4_FFMPEG_ENV_REPO}/contents/${CFA4_FFMPEG_ENV_PATH}?ref=main" \
-            > "$RUNNER_TEMP/ffmpeg-version.env"
-      - name: Digest, .sha256, pinned hash, contents, and the binaries run
+      # R5.11: the archive hashes are pinned only in packaging/ffmpeg-version.env of the
+      # CFA4-editor; its fetch-ffmpeg.sh and stage-ffmpeg.sh are reused, not copied (FINAL 1.3, 5f).
+      - name: CFA4-editor (main) packaging scripts and pinned values
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ubuntuokos/CFA4-editor
+          ref: main
+          path: editor
+          persist-credentials: false
+          sparse-checkout: |
+            packaging
+            scripts/dev/fetch-ffmpeg.sh
+          sparse-checkout-cone-mode: false
+      - name: CFA4-editor commit
+        run: git -C editor rev-parse HEAD
+      - name: Digest, .sha256, HOST packages, fetch-ffmpeg.sh and stage-ffmpeg.sh
         env:
           GH_TOKEN: ${{ github.token }}
           UBUNTU: ${{ matrix.ubuntu }}
-        run: scripts/ci/validate-release.sh archive "$RUNNER_TEMP/ffmpeg-version.env" "$UBUNTU"
+        run: scripts/ci/validate-release.sh archive editor "$UBUNTU"
 
   # Required status check (ruleset "CFA4-FFmpeg"). Green only if every full-validation job really
   # ran and succeeded: in this run, or, when this run skipped them all (a PR event that is not the

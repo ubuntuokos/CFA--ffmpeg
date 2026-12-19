@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# CFA--ffmpeg full validation (CFA4-DEV-RULES-BEFEJEZES-001 FINAL 1.1, 5. szakasz, D7).
-# The pinned values come from the CFA4-editor packaging/ffmpeg-version.env (R5.11: the hash is
-# pinned only there); this script checks that this repository's release and documents match it.
+# CFA--ffmpeg full validation (CFA4-DEV-RULES-BEFEJEZES-001 FINAL 1.3, 5. szakasz, 5e–5f, D7, D10).
+# EDITOR is a checkout of ubuntuokos/CFA4-editor (at least packaging/ and scripts/dev/fetch-ffmpeg.sh).
+# Its packaging/ffmpeg-version.env pins version and hashes (R5.11: the only place). What the
+# editor's own scripts already check is NOT repeated here (5f): fetch-ffmpeg.sh downloads the
+# archive, checks its hash, layout, files and version (and apv_vulkan for a Vulkan build);
+# stage-ffmpeg.sh, which builds the .deb/tarball/AppImage/Flatpak, checks the licence (GPL-3, no
+# nonfree, no x264/x265 in the base build), the licence files and that every library comes from
+# an Ubuntu package. This script adds only what nothing else checks: the release's GitHub digest
+# and .sha256 file against the pinned hash, the README/SOURCE.md hashes, and the HOST packages.
 #
-#   scripts/ci/validate-release.sh docs ENV_FILE              SOURCE.md and README.md hashes
-#   scripts/ci/validate-release.sh archive ENV_FILE UBUNTU    one archive (UBUNTU: 24.04 or 26.04),
-#                                                             on a host of the same Ubuntu release
-# Needs: bash, curl, xz, sha256sum, tar; for "archive" also gh (GH_TOKEN), sudo and apt-get.
+#   scripts/ci/validate-release.sh docs EDITOR              SOURCE.md and README.md hashes
+#   scripts/ci/validate-release.sh archive EDITOR UBUNTU    one archive (UBUNTU: 24.04 or 26.04),
+#                                                           on a host of the same Ubuntu release
+# Needs: bash, curl, xz, tar, sha256sum; for "archive" also gh (GH_TOKEN), sudo, apt-get,
+# dpkg-query, readelf, patchelf (stage-ffmpeg.sh).
 set -euo pipefail
 
 die() { echo "::error::$*" >&2; exit 1; }
@@ -53,14 +60,13 @@ cleanup() {
 }
 
 check_archive() {
-  local ubuntu="$1" version min repo tag key expected asset digest host prefix missing first
+  local ubuntu="$1" version repo tag key expected asset digest host prefix listed listed_name
   [[ "$ubuntu" == 24.04 || "$ubuntu" == 26.04 ]] || die "unsupported Ubuntu release: $ubuntu"
   # shellcheck source=/dev/null
   host="$(. /etc/os-release && echo "${ID:-}:${VERSION_ID:-}")"
   [[ "$host" == "ubuntu:$ubuntu" ]] || die "this host is $host, the archive is for ubuntu:$ubuntu"
 
   version="$(env_value CFA4_FFMPEG_VERSION)"
-  min="$(env_value CFA4_FFMPEG_MIN_VERSION)"
   repo="$(env_value CFA4_FFMPEG_PREBUILT_REPO)"
   tag="$(env_value CFA4_FFMPEG_PREBUILT_TAG)"
   key="CFA4_FFMPEG_PREBUILT_SHA256_UBUNTU_${ubuntu//./_}"
@@ -70,44 +76,35 @@ check_archive() {
     || die "CFA4_FFMPEG_PREBUILT_REPO is $repo, not this repository"
   asset="cfa4-ffmpeg-${version}-ubuntu${ubuntu}-x86_64.tar.xz"
   prefix="/opt/cfa4/ffmpeg-${version}"
+  [[ ! -e "$prefix" ]] || die "$prefix already exists on this host"
 
-  # 1. The release asset's GitHub digest is the pinned hash.
+  # 1. The release asset's GitHub digest and its .sha256 file are the pinned hash.
   digest="$(gh api "repos/${repo}/releases/tags/${tag}" \
     --jq ".assets[] | select(.name == \"${asset}\") | .digest")"
   [[ "$digest" == "sha256:${expected}" ]] \
     || die "GitHub digest of ${asset} is '${digest:-missing}', expected sha256:${expected}"
-
-  # 2. The downloaded archive and its .sha256 file give the same hash.
   tmp="$(mktemp -d)"
   trap cleanup EXIT
-  for file in "$asset" "${asset}.sha256"; do
-    curl --fail --location --show-error --silent --retry 5 --retry-all-errors --retry-delay 5 \
-      --proto '=https' --tlsv1.2 "https://github.com/${repo}/releases/download/${tag}/${file}" \
-      --output "${tmp}/${file}"
-  done
-  [[ "$(awk 'NR == 1 { print $1 }' "${tmp}/${asset}.sha256")" == "$expected" ]] \
-    || die "${asset}.sha256 does not hold the pinned hash"
-  (cd "$tmp" && sha256sum --check --strict "${asset}.sha256")
-  printf '%s  %s\n' "$expected" "${tmp}/${asset}" | sha256sum --check --strict --quiet
+  curl --fail --location --show-error --silent --retry 5 --retry-all-errors --retry-delay 5 \
+    --proto '=https' --tlsv1.2 "https://github.com/${repo}/releases/download/${tag}/${asset}.sha256" \
+    --output "${tmp}/${asset}.sha256"
+  read -r listed listed_name < "${tmp}/${asset}.sha256" || die "${asset}.sha256 is empty"
+  [[ "$listed" == "$expected" && "$listed_name" == "$asset" ]] \
+    || die "${asset}.sha256 says '${listed} ${listed_name}', expected '${expected} ${asset}'"
 
-  # 3. One top-level directory, ffmpeg-VERSION/, as fetch-ffmpeg.sh requires.
-  # Literal comparison of the first path component (no regular expression: "." in the version).
-  if ! tar -tJf "${tmp}/${asset}" | awk -F/ -v root="ffmpeg-${version}" '$1 != root { bad = 1 } END { exit bad }'; then
-    die "unexpected paths in ${asset}"
-  fi
-  [[ ! -e "$prefix" ]] || die "$prefix already exists on this host"
-  sudo mkdir -p /opt/cfa4
-  installed_prefix="$prefix"
-  sudo tar -xJf "${tmp}/${asset}" -C /opt/cfa4 --no-same-owner
-  [[ -s "${prefix}/share/doc/ffmpeg/BUILDINFO" ]] || die "BUILDINFO is missing"
-  [[ -s "${prefix}/share/doc/ffmpeg/HOST" ]] || die "HOST is missing"
-
-  # 4. Install the Ubuntu packages the archive names, then the binaries must load and run.
-  mapfile -t packages < <(awk '/^Ubuntu packages/ { list = 1; next } list && /^  [a-z0-9][a-z0-9.+-]*$/ { print $1 } list && !/^  / { list = 0 }' \
-    "${prefix}/share/doc/ffmpeg/HOST")
+  # 2. The Ubuntu packages the archive names in HOST must be installable, and must be present
+  #    before the editor's installer runs the binaries. HOST is read from a hash-checked copy.
+  curl --fail --location --show-error --silent --retry 5 --retry-all-errors --retry-delay 5 \
+    --proto '=https' --tlsv1.2 "https://github.com/${repo}/releases/download/${tag}/${asset}" \
+    --output "${tmp}/${asset}"
+  [[ "$(sha256sum "${tmp}/${asset}" | awk '{print $1}')" == "$expected" ]] \
+    || die "${asset} does not match the pinned hash"
+  mapfile -t packages < <(tar -xJOf "${tmp}/${asset}" "ffmpeg-${version}/share/doc/ffmpeg/HOST" \
+    | awk '/^Ubuntu packages/ { list = 1; next } list && /^  [a-z0-9][a-z0-9.+-]*$/ { print $1 } list && !/^  / { list = 0 }')
   [[ "${#packages[@]}" -gt 0 ]] || die "HOST lists no Ubuntu packages"
   # Only the missing ones: an install of an already present package (libc6) would upgrade it.
-  mapfile -t absent < <(for package in "${packages[@]}"; do
+  # binutils (readelf) and patchelf are what stage-ffmpeg.sh needs.
+  mapfile -t absent < <(for package in "${packages[@]}" binutils patchelf; do
     dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'ok installed' || echo "$package"
   done)
   if [[ "${#absent[@]}" -gt 0 ]]; then
@@ -115,24 +112,32 @@ check_archive() {
     sudo apt-get update -qq
     sudo apt-get install -y -qq --no-install-recommends "${absent[@]}"
   fi
-  for tool in ffmpeg ffprobe; do
-    missing="$(ldd "${prefix}/bin/${tool}" | awk '$2 == "=>" && $3 == "not" { print $1 }')"
-    [[ -z "$missing" ]] || die "${tool}: libraries not found: ${missing//$'\n'/ }"
-    first="$("${prefix}/bin/${tool}" -hide_banner -version | head -n 1)"
-    echo "$first"
-    [[ "$(awk '{ print $3 }' <<<"$first")" == "$version" ]] || die "${tool} is not version ${version}"
-  done
-  [[ "$(printf '%s\n%s\n' "$min" "$version" | sort -V | head -n 1)" == "$min" ]] \
-    || die "version ${version} is older than CFA4_FFMPEG_MIN_VERSION ${min}"
-  echo "${asset}: digest, .sha256 and pinned hash agree; FFmpeg ${version} runs on Ubuntu ${ubuntu}."
+  rm -f -- "${tmp}/${asset}"
+
+  # 3. Download, hash, layout, files, version: the editor's own installer (not repeated here).
+  installed_prefix="$prefix"
+  "$EDITOR/scripts/dev/fetch-ffmpeg.sh" || die "fetch-ffmpeg.sh (CFA4-editor) refused ${asset}"
+
+  # 4. Licence, licence files, no patent-restricted library, every dependency from an Ubuntu
+  #    package: the editor's packaging step (stage-ffmpeg.sh), run as for a bundle.
+  "$EDITOR/packaging/linux/stage-ffmpeg.sh" --build "$prefix" --dest "${tmp}/stage" --bundle \
+    --depends-out "${tmp}/depends.txt" || die "stage-ffmpeg.sh (CFA4-editor) refused ${asset}"
+  echo "Package Depends: $(tr '\n' ' ' < "${tmp}/depends.txt")"
+  echo "${asset}: digest and .sha256 match the pinned hash; fetch-ffmpeg.sh and stage-ffmpeg.sh accept it on Ubuntu ${ubuntu}."
 }
 
-[[ $# -ge 2 ]] || die "usage: $0 docs ENV_FILE | archive ENV_FILE UBUNTU"
+[[ $# -ge 2 ]] || die "usage: $0 docs EDITOR | archive EDITOR UBUNTU"
 mode="$1"
-ENV_FILE="$2"
+EDITOR="$(cd "$2" && pwd)" || die "$2 is not a directory"
+ENV_FILE="$EDITOR/packaging/ffmpeg-version.env"
 [[ -s "$ENV_FILE" ]] || die "$ENV_FILE is missing or empty"
 case "$mode" in
   docs) check_docs ;;
-  archive) [[ $# -eq 3 ]] || die "usage: $0 archive ENV_FILE UBUNTU"; check_archive "$3" ;;
+  archive)
+    [[ $# -eq 3 ]] || die "usage: $0 archive EDITOR UBUNTU"
+    [[ -x "$EDITOR/scripts/dev/fetch-ffmpeg.sh" && -x "$EDITOR/packaging/linux/stage-ffmpeg.sh" ]] \
+      || die "$EDITOR lacks scripts/dev/fetch-ffmpeg.sh or packaging/linux/stage-ffmpeg.sh"
+    check_archive "$3"
+    ;;
   *) die "unknown mode: $mode" ;;
 esac
