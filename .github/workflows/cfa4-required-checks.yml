@@ -3,7 +3,8 @@ name: CFA4 required checks
 # The two status checks the "CFA4-FFmpeg" ruleset requires on main
 # (CFA4-DEV-RULES-BEFEJEZES-001 FINAL 1.3, 5. szakasz, D6–D10):
 # - `cargo-check`: every PR. Compiles Rust only if this repository ever gets a Cargo workspace
-#   (R6.2: the only automatic compile gate); checks the workflows with actionlint and zizmor.
+#   (R6.2: the only automatic compile gate); runs rules_guard; checks the workflows with actionlint
+#   and zizmor.
 # - `cfa4-full-validation`: the published FFmpeg archives against the hashes pinned in the
 #   CFA4-editor packaging/ffmpeg-version.env (R5.11). On a PR it runs only on the
 #   `cfa4-full-validation` label event (the gazda adds it, coordination §3b); without that run the
@@ -41,6 +42,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Machine-checked rules (rules_guard; R5.11, R4.5, R5.6, R5.1, R6.4)
+        # CFA4-DEV-RULES-BEFEJEZES-001, 3rd stage: CFA4-editor's scripts/ci/rules_guard.py from a pinned
+        # commit, verified by SHA-256, not copied here. Inside the required `cargo-check` job, so a failing
+        # guard blocks the merge. Exceptions: scripts/ci/rules_guard_allow.txt.
+        env:
+          GUARD_COMMIT: a204913e159e5e7979e49be5e1cf1f03774da80e
+          GUARD_SHA256: 31106508cd1c98566ea363175a944ae9b24d45a12ca56fbc184e6e1e74024cb1
+        run: |
+          guard="$RUNNER_TEMP/rules_guard.py"
+          curl -fsSL --retry 3 -o "$guard" \
+            "https://raw.githubusercontent.com/ubuntuokos/CFA4-editor/${GUARD_COMMIT}/scripts/ci/rules_guard.py"
+          echo "${GUARD_SHA256}  ${guard}" | sha256sum -c -
+          python3 -I "$guard"
 
       - name: Rust workspace (cargo check, only if there is one)
         run: |
